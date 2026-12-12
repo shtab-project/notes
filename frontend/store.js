@@ -79,7 +79,9 @@ export class NotesStore {
 
   async load() {
     if (this.hasUnsavedChanges && !await this.save()) return;
+    const previousRevision = this.revision;
     const snapshot = await this.request(this.endpoint);
+    if (this.revision !== previousRevision || this.hasUnsavedChanges) return;
     const legacy = this.scope === 'private' ? this.legacy() : null;
     if (legacy) {
       try {

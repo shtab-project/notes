@@ -11,6 +11,14 @@ config = context.config
 
 
 def include_name(name, type_, parent_names):
+    if (
+        type_ == "column"
+        and parent_names.get("table_name") == "notes_entries"
+        and name in ("search_vector", "search_tags")
+    ):
+        return False
+    if type_ == "index" and name.startswith("ix_notes_search_"):
+        return False
     # Autogenerate must not propose dropping core or other plugins' tables.
     return type_ != "table" or name.startswith("notes_")
 

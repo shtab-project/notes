@@ -1,3 +1,4 @@
+import { SidebarSearch, searchControls } from './search.js';
 import { editorText, insertPhotos, photoLine, photoSource, renderBlocks } from './photos.js';
 import { NotesStore, noteTitle as title, notePath, resolveNote, inFolder, parentFolder } from './store.js';
 import { escape, markdown, tags, wikiLinks } from './markdown.js';
@@ -50,15 +51,28 @@ class NotesElement extends HTMLElement {
       const createStore = (scope) => new NotesStore(user.id, scope, (metadataChanged) => {
         if (controller.signal.aborted || this.store.scope !== scope) return;
         this.renderStatus();
+        if (this.searchPanel && !this.searchPanel.status.hidden && !metadataChanged) this.renderList();
         if (metadataChanged) {
           this.renderList();
           this.renderMetadata();
         }
       });
       this.stores = { private: createStore('private'), shared: createStore('shared') };
-      this.store = this.stores.private;
+      const params = new URLSearchParams(location.search);
+      this.store = params.get('scope') === 'shared' ? this.stores.shared : this.stores.private;
       await this.store.load();
       if (controller.signal.aborted) return;
+      this.mode = this.store.editable ? 'edit' : 'preview';
+      const target = params.get('note');
+      if (target) {
+        if (this.store.notes.some(note => note.id === target)) {
+          this.store.select(target);
+          this.mobileEditor = true;
+        } else {
+          this.store.activeId = null;
+          this.store.warning = 'Заметка не найдена или недоступна.';
+        }
+      }
       this.shell(controller.signal);
     } catch (error) {
       if (!controller.signal.aborted) this.showError(error.message);
@@ -81,7 +95,8 @@ class NotesElement extends HTMLElement {
             <button class="icon-button" data-action="folder" title="Новая папка" aria-label="Новая папка">${icon('folder')}</button>
             <button class="icon-button" data-action="import" title="Импорт Markdown" aria-label="Импорт Markdown">⇧</button>
           </div>
-          <label class="search">${icon('search')}<input type="search" aria-label="Найти заметку" placeholder="Найти заметку"></label>
+          <label class="search">${icon('search')}<input type="search" maxlength="512" aria-label="Найти заметку" placeholder="Найти заметку" aria-keyshortcuts="Meta+K Control+K"><kbd>⌘ K</kbd></label>
+          ${searchControls}
           <div class="explorer-heading"><h2>Все заметки</h2><button class="text-button" data-action="folder">${icon('plus')}Папка</button></div>
           <input class="import-file" type="file" accept=".md,.markdown,text/markdown" multiple hidden>
           <div class="note-list" aria-label="Список заметок"></div>
@@ -102,6 +117,7 @@ class NotesElement extends HTMLElement {
     stylesheet.addEventListener('error', () => this.showError('Не удалось загрузить оформление заметок. Обновите страницу.'), { once: true, signal });
     this.shadowRoot.prepend(stylesheet);
     const options = { signal };
+    this.searchPanel = new SidebarSearch(this, signal);
     this.shadowRoot.addEventListener('click', (event) => this.click(event), options);
     this.shadowRoot.addEventListener('input', (event) => this.input(event), options);
     this.shadowRoot.addEventListener('focusin', (event) => {
@@ -219,6 +235,10 @@ class NotesElement extends HTMLElement {
     root.querySelector('.explorer-bar').hidden = !this.store.editable;
     root.querySelectorAll('[data-filter]').forEach((button) => button.setAttribute('aria-pressed',
       String((button.dataset.filter === 'pinned') === this.pinned)));
+    const allTags = [...new Set(this.store.notes.flatMap((note) => tags(note.body)))].sort();
+    root.querySelector('.tag-list').innerHTML = allTags.map((tag) =>
+      `<button class="tag-link" data-tag="${escape(tag)}" aria-pressed="${this.tag === tag}">#${escape(tag)}</button>`).join('');
+    if (this.searchPanel.render(allTags)) return;
     const notes = this.filtered();
     root.querySelector('.explorer-heading button').hidden = !this.store.editable;
     const filtered = Boolean(this.query || this.tag);
@@ -231,9 +251,7 @@ class NotesElement extends HTMLElement {
     list.innerHTML = (items || `<p class="list-empty">${filtered ? 'Ничего не найдено' : 'Пока нет заметок'}</p>`)
       + '<div class="root-drop" data-drop-folder="" hidden>Переместить в корень</div>';
     list.scrollTop = scroll;
-    const allTags = [...new Set(this.store.notes.flatMap((note) => tags(note.body)))].sort();
-    root.querySelector('.tag-list').innerHTML = allTags.map((tag) =>
-      `<button class="tag-link" data-tag="${escape(tag)}" aria-pressed="${this.tag === tag}">#${escape(tag)}</button>`).join('');
+
   }
 
   noteItem(note, showPath = false) {
@@ -491,6 +509,27 @@ class NotesElement extends HTMLElement {
     }
   }
 
+  async openResult(id) {
+    const store = this.store;
+    if (this.searchPanel.revision > store.revision && !store.hasUnsavedChanges) {
+      try {
+        await store.load();
+      } catch {
+        store.warning = 'Не удалось обновить заметки.';
+        this.renderStatus();
+        return;
+      }
+    }
+    if (this.store !== store) return;
+    if (!store.notes.some(note => note.id === id)) {
+      store.warning = 'Заметка недоступна. Обновите список после сохранения правок.';
+      this.renderStatus();
+      return;
+    }
+    this.openNote(id);
+    this.shadowRoot.querySelector(this.mode === 'edit' ? '.note-title' : '.mode-switch button[aria-pressed=true]')?.focus({ preventScroll: true });
+  }
+
   openNote(id) {
     this.store.select(id);
     this.mobileEditor = true;
@@ -549,7 +588,8 @@ class NotesElement extends HTMLElement {
     this.closeNoteMenu();
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('application/x-shtab-notes', 'move');
-    this.shadowRoot.querySelector('.root-drop').hidden = false;
+    const target = this.shadowRoot.querySelector('.root-drop');
+    if (target) target.hidden = false;
   }
 
   setDropTarget(target) {
@@ -589,7 +629,8 @@ class NotesElement extends HTMLElement {
   clearDrag() {
     this.dragSource = null;
     this.setDropTarget(null);
-    this.shadowRoot.querySelector('.root-drop').hidden = true;
+    const target = this.shadowRoot.querySelector('.root-drop');
+    if (target) target.hidden = true;
   }
 
   click(event) {
@@ -655,14 +696,15 @@ class NotesElement extends HTMLElement {
     if (action === 'export') this.exportNote();
     if (action === 'create') this.createNote(button.dataset.folder || '');
     if (action === 'select') {
-      this.openNote(button.dataset.id);
+      if (button.classList.contains('search-hit')) this.openResult(button.dataset.id);
+      else this.openNote(button.dataset.id);
     }
     if (action === 'back') {
       this.mobileEditor = false;
       this.shadowRoot.querySelector('.notes-layout').classList.remove('editing');
     }
     if (action === 'reset') {
-      this.query = ''; this.tag = ''; this.pinned = false;
+      this.searchPanel.reset(); this.pinned = false;
       this.shadowRoot.querySelector('input[type="search"]').value = '';
       this.renderList();
     }
@@ -697,7 +739,7 @@ class NotesElement extends HTMLElement {
       await next.load();
       if (signal.aborted) return;
       this.store = next;
-      this.query = ''; this.tag = ''; this.pinned = false;
+      this.searchPanel.reset(); this.pinned = false;
       this.mode = next.editable ? 'edit' : 'preview';
       this.showLinks = false; this.mobileEditor = false;
       this.closedFolders.clear();
@@ -747,7 +789,7 @@ class NotesElement extends HTMLElement {
   createNote(folder) {
     this.store.create('', folder);
     this.revealFolder(folder);
-    this.query = ''; this.tag = ''; this.pinned = false; this.mode = 'edit'; this.mobileEditor = true;
+    this.searchPanel.reset(); this.pinned = false; this.mode = 'edit'; this.mobileEditor = true;
     this.shadowRoot.querySelector('input[type="search"]').value = '';
     this.render();
     this.shadowRoot.querySelector('.note-title').focus();
@@ -827,6 +869,7 @@ class NotesElement extends HTMLElement {
       return candidate.normalize('NFC').toLocaleLowerCase('ru') === expected.normalize('NFC').toLocaleLowerCase('ru');
     });
     if (ambiguous) {
+      this.searchPanel.reset();
       this.query = name;
       this.tag = '';
       this.pinned = false;

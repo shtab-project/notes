@@ -1,14 +1,16 @@
 """Mounts the Notes routes into the core FastAPI app."""
 
+import logging
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, FastAPI, HTTPException, Response
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Response
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
 from shtab_core.dependencies import CurrentUser
 from shtab_core.models import User
-from shtab_notes.dependencies import ReadSession, WriteSession
+from shtab_notes.dependencies import ReadSession, SessionFactory, WriteSession
 from shtab_notes.models import NoteEntry, NoteImage
 from shtab_notes.schemas import (
     Changes,
@@ -22,6 +24,8 @@ from shtab_notes.schemas import (
     Visibility,
     WorkspaceView,
 )
+from shtab_notes.search import Limit, Links, Results, SearchOptions, TagCount
+from shtab_notes.services import NotesService
 from shtab_notes.storage import NotesStorage
 
 router = APIRouter(prefix="/api/plugins/notes", tags=["notes"])
@@ -108,5 +112,59 @@ async def publish(
     return Revision(revision=await storage.publish(note_id, payload.revision))
 
 
+@router.get("/search")
+async def search(
+    user: CurrentUser,
+    factory: SessionFactory,
+    options: Annotated[SearchOptions, Query()],
+) -> Results:
+    return await NotesService(factory).search(user.id, options)
+
+
+@router.get("/tags")
+async def tags(
+    user: CurrentUser, factory: SessionFactory, visibility: Visibility = "private"
+) -> list[TagCount]:
+    return await NotesService(factory).tags(user.id, visibility)
+
+
+@router.get("/folders")
+async def folders(
+    user: CurrentUser, factory: SessionFactory, visibility: Visibility = "private"
+) -> list[str]:
+    return await NotesService(factory).folders(user.id, visibility)
+
+
+@router.get("/recent")
+async def recent(
+    user: CurrentUser,
+    factory: SessionFactory,
+    visibility: Visibility = "private",
+    sort: Literal["created", "updated"] = "updated",
+    limit: Limit = 20,
+) -> Results:
+    return await NotesService(factory).search(
+        user.id, SearchOptions(visibility=visibility, sort=sort, limit=limit)
+    )
+
+
+@router.get("/{note_id}/links")
+async def links(
+    note_id: UUID,
+    user: CurrentUser,
+    factory: SessionFactory,
+    visibility: Visibility = "private",
+) -> Links:
+    return await NotesService(factory).links(user.id, visibility, note_id)
+
+
+def omit_note_queries(record: logging.LogRecord) -> bool:
+    return (
+        "/api/plugins/notes/" not in record.getMessage().split("?", 1)[0]
+        or "?" not in record.getMessage()
+    )
+
+
 def register(app: FastAPI) -> None:
+    logging.getLogger("uvicorn.access").addFilter(omit_note_queries)
     app.include_router(router)

@@ -1,6 +1,6 @@
 import { rewriteWikiLinks } from './markdown.js';
 
-function createId() {
+export function createId() {
   if (typeof globalThis.crypto.randomUUID === 'function') return globalThis.crypto.randomUUID();
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
@@ -41,6 +41,7 @@ export class NotesStore {
     this.activeId = null;
     this.warning = '';
     this.editable = false;
+    this.uploads = new Map();
     this.pending = null;
   }
 
@@ -132,10 +133,16 @@ export class NotesStore {
         const upsert = entries.filter((note) => this.savedNotes.get(note.id) !== current.get(note.id));
         const deleted = [...this.savedNotes.keys()].filter((id) => !current.has(id));
         const changedFolders = folderState !== this.savedFolders;
+        const images = [];
+        for (const { id, note_id, url } of this.uploads.values()) {
+          if (!entries.some(note => note.id === note_id && note.body.includes(`(photo:${id})`))) this.uploads.delete(id);
+          else images.push({ id, note_id, data: url.split(',')[1] });
+        }
         if (!upsert.length && !deleted.length && !changedFolders) return true;
         const result = await this.request(this.endpoint, 'PATCH', {
-          revision: this.revision, upsert, delete: deleted, ...(changedFolders && { folders }),
+          revision: this.revision, upsert, images, delete: deleted, ...(changedFolders && { folders }),
         });
+        for (const image of images) this.uploads.delete(image.id);
         this.revision = result.revision;
         for (const [id, metadata] of Object.entries(result.metadata ?? {})) {
           const live = this.notes.find((note) => note.id === id);

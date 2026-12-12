@@ -1,3 +1,4 @@
+import { editorText, insertPhotos, photoLine, photoSource, renderBlocks } from './photos.js';
 import { NotesStore, noteTitle as title, notePath, resolveNote, inFolder, parentFolder } from './store.js';
 import { escape, markdown, tags, wikiLinks } from './markdown.js';
 
@@ -6,6 +7,7 @@ const creationDate = new Intl.DateTimeFormat('ru', { day: '2-digit', month: '2-d
 const noteDate = new Intl.DateTimeFormat('ru', { dateStyle: 'medium', timeStyle: 'short' });
 
 const paths = {
+  photo: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m3 17 5-4 4 3 4-5 5 5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
   note: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Zm0 0v6h6M8 13h8M8 17h5"/>',
@@ -102,6 +104,14 @@ class NotesElement extends HTMLElement {
     const options = { signal };
     this.shadowRoot.addEventListener('click', (event) => this.click(event), options);
     this.shadowRoot.addEventListener('input', (event) => this.input(event), options);
+    this.shadowRoot.addEventListener('focusin', (event) => {
+      if (event.target.matches('.note-body')) this.field = event.target;
+    }, options);
+    this.shadowRoot.addEventListener('paste', (event) => {
+      if (!event.target.matches('.note-body, .note-title') || !this.store.editable || this.mode !== 'edit') return;
+      const photos = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
+      if (photos.length) { event.preventDefault(); this.addPhotos(photos); }
+    }, options);
     this.shadowRoot.addEventListener('change', (event) => this.change(event), options);
     this.shadowRoot.addEventListener('contextmenu', (event) => {
       const row = event.target.closest(explorerItem);
@@ -290,6 +300,8 @@ class NotesElement extends HTMLElement {
         <div class="mode-switch" data-mode="${this.mode}" role="group" aria-label="Режим заметки"><button data-mode="edit" ${this.store.editable ? '' : 'hidden'} aria-pressed="${this.mode === 'edit'}">Редактор</button><button data-mode="preview" aria-pressed="${this.mode === 'preview'}">Просмотр</button></div>
       </div>
       <div class="editor-actions" role="group" aria-label="Действия с открытой заметкой">
+        ${this.store.editable && this.mode === 'edit' ? `<button class="icon-button editor-action" data-action="photo" aria-label="Вставить фото" title="Вставить фото">${icon('photo')}<span>Фото</span></button>
+        <input type="file" class="photo-file" hidden accept="image/png,image/jpeg,image/webp,image/gif" multiple>` : ''}
         <button class="icon-button editor-action" data-action="connections" aria-label="Связи заметки" title="Связи заметки" aria-expanded="${this.showLinks}">${icon('links')}<span>Связи</span></button>
         ${this.store.editable ? `<button class="icon-button editor-action pin-button ${note.pinned ? 'active' : ''}" data-action="pin" aria-label="${note.pinned ? 'Открепить заметку' : 'Закрепить заметку'}" title="${note.pinned ? 'Открепить' : 'Закрепить'}">${icon('pin')}<span>${note.pinned ? 'Открепить' : 'Закрепить'}</span></button>
         <button class="icon-button delete-button" data-action="delete" aria-label="Удалить заметку" title="Удалить">${icon('trash')}</button>` : ''}
@@ -298,15 +310,49 @@ class NotesElement extends HTMLElement {
       <div class="editor-grid" ${this.showLinks ? 'data-connections' : ''}>
       <div class="note-content"><input class="note-title" aria-label="Название заметки" placeholder="Без названия" maxlength="200" ${this.store.editable ? '' : 'readonly'} value="${escape(note.title)}" autocomplete="off">
         ${this.store.scope === 'shared' ? '<div class="note-metadata"></div>' : ''}
-        <div class="editor-tools" aria-label="Форматирование" ${this.mode === 'preview' ? 'hidden' : ''}><button data-format="bold" title="Жирный текст (Ctrl+B)" aria-label="Жирный текст"><b>B</b></button><button data-format="italic" title="Курсив (Ctrl+I)" aria-label="Курсив"><i>I</i></button><span></span><button data-format="heading" title="Заголовок" aria-label="Заголовок">H</button><button data-format="checklist" title="Список дел" aria-label="Список дел">☑</button><button data-format="wiki" title="Ссылка на заметку" aria-label="Ссылка на заметку">[[ ]]</button><button data-format="link" title="Внешняя ссылка" aria-label="Вставить ссылку">↗</button><button data-format="code" title="Код" aria-label="Код">&lt;/&gt;</button></div>
-        <div class="writing-area"><textarea class="note-body" aria-label="Текст заметки" placeholder="Начните писать. Введите [[, чтобы сослаться на заметку." ${this.mode === 'preview' ? 'hidden' : ''}></textarea><div class="link-suggestions" aria-label="Внутренние ссылки" hidden></div></div>
+        <div class="writing-area" ${this.mode === 'preview' ? 'hidden' : ''}><div class="link-suggestions" aria-label="Внутренние ссылки" hidden></div></div>
         <article class="markdown" aria-label="Просмотр заметки" ${this.mode === 'edit' ? 'hidden' : ''}></article></div>
         <aside class="connection-panel" aria-label="Связи заметки" ${this.showLinks ? '' : 'hidden'}></aside></div>`;
-    root.querySelector('.note-body').value = note.body;
+    this.renderBody();
     this.renderMetadata();
     this.renderPreview();
     this.renderConnections();
     this.renderStatus();
+  }
+
+  renderBody() {
+    const area = this.shadowRoot.querySelector('.writing-area');
+    if (this.mode !== 'edit') return;
+    renderBlocks(area, this.store, icon('trash'));
+    this.field = area.querySelector('.note-body');
+  }
+
+  async addPhotos(files) {
+    if (!files.length || !this.store.editable || this.mode !== 'edit') return;
+    try {
+      const id = await insertPhotos(this.field, files, this.store);
+      if (!id) return;
+      this.renderBody();
+      const next = this.shadowRoot.querySelector(`figure[data-photo="${id}"]`).nextElementSibling;
+      next.focus();
+      next.setSelectionRange(0, 0);
+    } catch (error) {
+      const warning = this.shadowRoot.querySelector('.storage-warning');
+      warning.textContent = error instanceof DOMException ? 'Не удалось прочитать фото.' : error.message;
+      warning.hidden = false;
+    }
+  }
+
+  removePhoto(figure) {
+    const before = figure.previousElementSibling;
+    const after = figure.nextElementSibling;
+    const offset = before.value.length;
+    before.value += after.value;
+    after.remove();
+    figure.remove();
+    before.focus();
+    before.setSelectionRange(offset, offset);
+    before.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   renderPreview() {
@@ -314,7 +360,10 @@ class NotesElement extends HTMLElement {
     const note = this.store.active;
     if (!note) return;
     this.shadowRoot.querySelector('.markdown').innerHTML = markdown(note.body,
-      (target) => resolveNote(this.store.notes, target, note)) || '<p class="preview-empty">В заметке пока нет текста.</p>';
+      (target) => resolveNote(this.store.notes, target, note), (line) => {
+        const match = photoLine.exec(line);
+        return match ? `<img class="note-photo" alt="Фото в заметке" src="${escape(photoSource(this.store, match[1]))}">` : null;
+      }) || '<p class="preview-empty">В заметке пока нет текста.</p>';
     if (!this.store.editable) {
       this.shadowRoot.querySelectorAll('[data-check-line]').forEach((checkbox) => { checkbox.disabled = true; });
     }
@@ -336,7 +385,7 @@ class NotesElement extends HTMLElement {
   }
 
   renderSuggestions() {
-    const textarea = this.shadowRoot.querySelector('.note-body');
+    const textarea = this.field;
     const suggestions = this.shadowRoot.querySelector('.link-suggestions');
     const match = textarea.value.slice(0, textarea.selectionStart).match(/\[\[([^\[\]\n|]*)$/);
     const query = match?.[1].toLocaleLowerCase('ru');
@@ -358,7 +407,8 @@ class NotesElement extends HTMLElement {
       this.query = event.target.value;
       this.renderList();
     } else if (event.target.matches('.note-body')) {
-      this.store.update({ body: event.target.value });
+      this.field = event.target;
+      this.store.update({ body: editorText(event.target.parentElement) });
       this.renderList();
       this.renderStatus();
       this.renderConnections();
@@ -395,10 +445,15 @@ class NotesElement extends HTMLElement {
   async change(event) {
     if (!this.store.editable) return;
     const target = event.target;
+    if (target.matches('.photo-file')) {
+      const files = [...target.files];
+      target.value = '';
+      await this.addPhotos(files);
+      return;
+    }
     if (target.matches('.note-title')) {
       this.store.relocateNote(this.store.activeId, target.value, this.store.active.folder);
-      const body = this.shadowRoot.querySelector('.note-body');
-      if (body.value !== this.store.active.body) body.value = this.store.active.body;
+      if (this.mode === 'edit' && editorText(this.field.parentElement) !== this.store.active.body) this.renderBody();
       this.renderList();
       this.renderPreview();
       this.renderStatus();
@@ -411,7 +466,7 @@ class NotesElement extends HTMLElement {
       const index = Number(target.dataset.checkLine);
       body[index] = body[index].replace(/^(\s*(?:[-*]|\d+\.)\s+\[)[ xX](\])/, `$1${target.checked ? 'x' : ' '}$2`);
       this.store.update({ body: body.join('\n') });
-      this.shadowRoot.querySelector('.note-body').value = this.store.active.body;
+      this.renderBody();
       this.renderList();
       this.renderStatus();
     }
@@ -549,7 +604,8 @@ class NotesElement extends HTMLElement {
     }
     if (button.dataset.wiki) { this.openLink(button.dataset.wiki); return; }
     if (button.dataset.insert) { this.insertLink(button.dataset.insert); return; }
-    if (button.dataset.format) { this.format(button.dataset.format); return; }
+    if (button.dataset.action === 'photo') { this.shadowRoot.querySelector('.photo-file').click(); return; }
+    if (button.dataset.action === 'remove-photo') { this.removePhoto(button.closest('figure')); return; }
     if (button.dataset.mode) {
       this.mode = button.dataset.mode;
       this.renderEditor();
@@ -785,7 +841,7 @@ class NotesElement extends HTMLElement {
   }
 
   insertLink(path) {
-    const textarea = this.shadowRoot.querySelector('.note-body');
+    const textarea = this.field;
     const end = textarea.selectionStart;
     const match = textarea.value.slice(0, end).match(/\[\[([^\[\]\n|]*)$/);
     if (!match) return;
@@ -805,27 +861,15 @@ class NotesElement extends HTMLElement {
   }
 
   format(kind) {
-    const textarea = this.shadowRoot.querySelector('.note-body');
+    const textarea = this.field;
     if (!textarea || this.mode !== 'edit') return;
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
     const selected = textarea.value.slice(start, end);
-    if (kind === 'heading' || kind === 'checklist') {
-      const position = textarea.value.lastIndexOf('\n', start - 1) + 1;
-      textarea.setRangeText(kind === 'heading' ? '## ' : '- [ ] ', position, position, 'end');
-    } else {
-      if (kind === 'wiki' && !selected) {
-        textarea.setRangeText('[[', start, end, 'end');
-        textarea.focus();
-        textarea.dispatchEvent(new Event('input', { bubbles: true }));
-        return;
-      }
-      const wrappers = { bold: ['**', '**'], italic: ['*', '*'], code: ['`', '`'], link: ['[', '](https://example.com)'], wiki: ['[[', ']]'] };
-      const [before, after] = wrappers[kind];
-      const text = selected || (kind === 'link' ? 'текст ссылки' : 'текст');
-      textarea.setRangeText(`${before}${text}${after}`, start, end, 'end');
-      textarea.setSelectionRange(start + before.length, start + before.length + text.length);
-    }
+    const delimiter = kind === 'bold' ? '**' : '*';
+    const text = selected || 'текст';
+    textarea.setRangeText(delimiter + text + delimiter, start, end, 'end');
+    textarea.setSelectionRange(start + delimiter.length, start + delimiter.length + text.length);
     textarea.focus();
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
   }

@@ -2,12 +2,14 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException, Response
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
 from shtab_core.dependencies import CurrentUser
 from shtab_core.models import User
 from shtab_notes.dependencies import ReadSession, WriteSession
+from shtab_notes.models import NoteEntry, NoteImage
 from shtab_notes.schemas import (
     Changes,
     Health,
@@ -70,6 +72,25 @@ async def save(
             for note_id, published_at in applied.published.items()
         },
     )
+
+
+@router.get("/{note_id}/images/{image_id}")
+async def image(note_id: UUID, image_id: UUID, user: CurrentUser, session: ReadSession):
+    photo = await session.scalar(
+        select(NoteImage)
+        .join(NoteEntry)
+        .where(
+            NoteImage.note_id == note_id,
+            NoteImage.id == image_id,
+            or_(NoteEntry.owner_id == user.id, NoteEntry.visibility == "shared"),
+        )
+    )
+    if not photo:
+        raise HTTPException(404, "Image not found")
+    response = Response(content=photo.data, media_type=photo.content_type)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @router.post("/import", response_model=NotesSnapshot)

@@ -1,5 +1,7 @@
 """Pins the Notes HTTP and MCP behavior: response shapes, permissions, revisions."""
 
+from base64 import b64encode
+from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -9,6 +11,7 @@ import pytest_asyncio
 from alembic import command
 from fastapi import FastAPI
 from mcp.server.mcpserver.exceptions import ToolError
+from PIL import Image
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from shtab_core.db import get_session_factory
@@ -16,6 +19,7 @@ from shtab_core.dependencies import current_user
 from shtab_core.models import User
 from shtab_notes.main import register
 from shtab_notes.migrate import migration_config
+from shtab_notes.schemas import Changes, ImageUpload, NoteIn, Publish
 from shtab_notes.services import NotesService
 
 PRIVATE = "/api/plugins/notes/workspace/private"
@@ -220,3 +224,42 @@ async def test_mcp_service_lists_reads_and_creates(env):
     assert await service.list_notes(BOB, "private", "", 10) == []
     with pytest.raises(ToolError, match="Note not found"):
         await service.get(BOB, "private", created.id)
+
+
+async def test_images_follow_visibility_and_save_atomically(env):
+    key = uuid4()
+    entry = NoteIn.model_validate(note(body=f"Before\n![Фото](photo:{key})\nAfter"))
+    path = f"/api/plugins/notes/{entry.id}/images/{key}"
+    upload = ImageUpload(note_id=entry.id, id=key, data="invalid")
+    changes = Changes(revision=0, upsert=[entry], images=[upload])
+    invalid = await env.client.patch(PRIVATE, json=changes.model_dump(mode="json"))
+    assert invalid.status_code == 422
+    assert (await env.client.get(PRIVATE)).json()["revision"] == 0
+
+    buf = BytesIO()
+    Image.new("RGB", (4, 4), "blue").save(buf, "PNG")
+    upload.data = b64encode(buf.getvalue()).decode()
+    saved = await env.client.patch(PRIVATE, json=changes.model_dump(mode="json"))
+    assert saved.status_code == 200
+    image = await env.client.get(path)
+    assert image.content == buf.getvalue()
+    assert image.headers["content-type"] == "image/png"
+    env.user.id = BOB
+    assert (await env.client.get(path)).status_code == 404
+    env.user.id = ALICE
+    published = await env.client.post(
+        f"/api/plugins/notes/{entry.id}/publish", json=Publish(revision=1).model_dump()
+    )
+    assert published.status_code == 200
+    env.user.id = BOB
+    env.user.is_trusted = False
+    assert (await env.client.get(path)).content == buf.getvalue()
+    entry.body = "BeforeAfter"
+    removal = Changes(revision=1, upsert=[entry])
+    blocked = await env.client.patch(SHARED, json=removal.model_dump(mode="json"))
+    assert blocked.status_code == 403
+    env.user.id = ALICE
+    env.user.is_trusted = True
+    removed = await env.client.patch(SHARED, json=removal.model_dump(mode="json"))
+    assert removed.status_code == 200
+    assert (await env.client.get(path)).status_code == 404

@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shtab_core.models import User
+from shtab_notes.images import sync_images
 from shtab_notes.models import NoteEntry, NotesWorkspace
 from shtab_notes.schemas import (
     Applied,
@@ -187,6 +188,7 @@ class NotesStorage:
             )
             if published_at:
                 published[note.id] = published_at
+        await sync_images(self.session, changes)
         return Applied(revision=changes.revision + 1, published=published)
 
     async def import_legacy(self, legacy: LegacyNotes) -> NotesSnapshot:

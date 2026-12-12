@@ -65,7 +65,7 @@ function inline(text, resolve) {
 }
 
 // Небольшой безопасный набор Markdown: без выполнения HTML из заметок.
-export function markdown(source, resolve = () => undefined) {
+export function markdown(source, resolve = () => undefined, renderPhoto = () => null) {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
   let result = '';
   let list = null;
@@ -82,6 +82,8 @@ export function markdown(source, resolve = () => undefined) {
       continue;
     }
     if (code !== null) { code.push(line); continue; }
+    const photo = renderPhoto(line);
+    if (photo) { closeList(); result += photo; continue; }
     const item = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)$/);
     if (item) {
       const type = /^\s*\d+\./.test(line) ? 'ol' : 'ul';

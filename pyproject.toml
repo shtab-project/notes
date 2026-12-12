@@ -3,7 +3,7 @@ name = "shtab-notes"
 version = "0.1.5"
 description = "Shtab notes plugin"
 requires-python = ">=3.13"
-dependencies = ["shtab-core>=0.1.0", "fastapi>=0.140"]
+dependencies = ["shtab-core>=0.1.0", "fastapi>=0.140", "pillow>=12"]
 
 [build-system]
 requires = ["hatchling"]

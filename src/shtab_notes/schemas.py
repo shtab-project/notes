@@ -99,7 +99,14 @@ class CreatedNote(BaseModel):
     visibility: Visibility
 
 
+class ImageUpload(BaseModel):
+    note_id: UUID
+    id: UUID
+    data: str = Field(max_length=13_981_016)
+
+
 class Changes(BaseModel):
+    images: list[ImageUpload] = Field(default_factory=list, max_length=10)
     revision: int = Field(ge=0)
     upsert: list[NoteIn] = Field(default_factory=list)
     delete: list[UUID] = Field(default_factory=list)

@@ -39,3 +39,14 @@ class NoteEntry(Base):
     created_at: Mapped[str] = mapped_column(String(40))
     updated_at: Mapped[str] = mapped_column(String(40))
     published_at: Mapped[str | None] = mapped_column(String(40))
+
+
+class NoteImage(Base):
+    __tablename__ = "notes_images"
+
+    note_id: Mapped[UUID] = mapped_column(
+        ForeignKey(NoteEntry.id, ondelete="CASCADE"), primary_key=True
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    content_type: Mapped[str] = mapped_column(String(32))
+    data: Mapped[bytes]

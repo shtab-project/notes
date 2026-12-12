@@ -1,6 +1,6 @@
 [project]
 name = "shtab-notes"
-version = "0.1.4"
+version = "0.1.5"
 description = "Shtab notes plugin"
 requires-python = ">=3.13"
 dependencies = ["shtab-core>=0.1.0", "fastapi>=0.140"]
@@ -15,3 +15,10 @@ packages = ["src/shtab_notes"]
 [tool.hatch.build.targets.wheel.force-include]
 "manifest.json" = "shtab_notes/manifest.json"
 "frontend" = "shtab_notes/frontend"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff.lint.isort]
+known-first-party = ["shtab_core", "shtab_notes", "shtab_todo"]

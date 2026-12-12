@@ -5,12 +5,12 @@ import httpx
 import pytest
 from alembic import command
 from fastapi import FastAPI
-from shtab_core.db import get_session_factory
-from shtab_core.dependencies import current_user
-from shtab_core.models import User
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from shtab_core.db import get_session_factory
+from shtab_core.dependencies import current_user
+from shtab_core.models import User
 from shtab_notes.main import register
 from shtab_notes.migrate import migration_config
 from shtab_notes.models import NotesWorkspace

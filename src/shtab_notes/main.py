@@ -3,10 +3,10 @@
 from uuid import UUID
 
 from fastapi import APIRouter, FastAPI, HTTPException
-from shtab_core.dependencies import CurrentUser
-from shtab_core.models import User
 from sqlalchemy.exc import IntegrityError
 
+from shtab_core.dependencies import CurrentUser
+from shtab_core.models import User
 from shtab_notes.dependencies import ReadSession, WriteSession
 from shtab_notes.schemas import (
     Changes,

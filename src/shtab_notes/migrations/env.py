@@ -1,10 +1,10 @@
 import asyncio
 
 from alembic import context
-from shtab_core.config import settings
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from shtab_core.config import settings
 from shtab_notes.models import Base
 
 config = context.config

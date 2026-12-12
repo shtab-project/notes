@@ -5,9 +5,9 @@ from uuid import UUID
 
 from mcp.types import ToolAnnotations
 from pydantic import Field
+
 from shtab_core.mcp_auth import require_mcp_user_id
 from shtab_core.mcp_gateway import PluginTools
-
 from shtab_notes.schemas import CreatedNote, NoteOut, NoteSummary, Title, Visibility
 from shtab_notes.services import NotesService
 

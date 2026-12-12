@@ -6,11 +6,11 @@ from typing import cast
 from uuid import UUID
 
 from fastapi import HTTPException
-from shtab_core.models import User
 from sqlalchemy import ColumnElement, CursorResult, delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shtab_core.models import User
 from shtab_notes.models import NoteEntry, NotesWorkspace
 from shtab_notes.schemas import (
     Applied,

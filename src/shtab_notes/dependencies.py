@@ -2,8 +2,9 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import Depends
-from shtab_core.db import get_session_factory
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from shtab_core.db import get_session_factory
 
 SessionFactory = Annotated[
     async_sessionmaker[AsyncSession], Depends(get_session_factory)

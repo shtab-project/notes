@@ -1,8 +1,9 @@
 from uuid import UUID
 
-from shtab_core.models import User
 from sqlalchemy import JSON, CheckConstraint, ForeignKey, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from shtab_core.models import User
 
 
 class Base(DeclarativeBase):

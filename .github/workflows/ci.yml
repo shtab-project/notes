@@ -1,0 +1,36 @@
+name: Plugin checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SHTAB_SECRET_KEY: ephemeral-test-key-only-for-the-ci-run
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shtab-project/core
+          ref: main
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: core/plugins/notes
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.14'
+      - run: uv sync --all-packages
+      - name: Check plugin
+        working-directory: core/plugins/notes
+        run: |
+          source ../../../.venv/bin/activate
+          ruff format --check src tests
+          ruff check src tests
+          pyright --pythonpath "$(which python)" src
+          python -m pytest -q tests
+          python -c 'import json, tomllib; assert json.load(open("manifest.json"))["version"] == tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]'

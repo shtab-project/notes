@@ -1,13 +1,4 @@
-import { rewriteWikiLinks } from './markdown.js';
-
-export function createId() {
-  if (typeof globalThis.crypto.randomUUID === 'function') return globalThis.crypto.randomUUID();
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
-}
+import { rewriteWikiLinks } from './links.js';
 
 export const noteTitle = (note) => note.title.trim() || 'Без названия';
 export const notePath = (note) => [note.folder, noteTitle(note)].filter(Boolean).join('/');
@@ -29,8 +20,10 @@ export function resolveNote(notes, target, source) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+/** Notes of one scope. Changes show at once and go to the server right behind. */
 export class NotesStore {
-  constructor(userId, scope, onStatus) {
+  constructor(kit, userId, scope, onStatus) {
+    this.kit = kit;
     this.legacyKey = `shtab.notes.v1.${userId}`;
     this.key = `shtab.notes.active.${userId}.${scope}`;
     this.scope = scope;
@@ -45,14 +38,11 @@ export class NotesStore {
     this.pending = null;
   }
 
-  async request(url, method = 'GET', payload) {
-    const response = await fetch(url, {
-      method, credentials: 'same-origin',
-      ...(payload && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
-    });
-    if (response.status === 409) throw new Error('Заметки изменились на сервере. Скопируйте свои правки перед обновлением.');
-    if (!response.ok) throw new Error('Не удалось синхронизировать заметки. Скопируйте несохранённые правки перед обновлением.');
-    return response.json();
+  request(url, method = 'GET', body) {
+    const failed = 'Не удалось синхронизировать заметки. Скопируй несохранённые правки, прежде чем обновлять страницу.';
+    const conflict = 'Заметки изменились в другом месте. Скопируй свои правки и обнови страницу.';
+    return this.kit.request(method, url, { body, hints: { 409: conflict } })
+      .catch((error) => { throw this.kit.refusal(error.hint ?? failed); });
   }
 
   legacy() {
@@ -155,10 +145,10 @@ export class NotesStore {
         this.savedNotes = current;
         this.savedFolders = folderState;
         this.warning = '';
-        this.onStatus(Boolean(result.metadata));
+        this.onStatus();
       }
     } catch (error) {
-      this.warning = error.message;
+      this.warning = error.hint ?? 'Не удалось сохранить заметки.';
       this.onStatus();
       return false;
     }
@@ -182,7 +172,7 @@ export class NotesStore {
 
   create(title = '', folder = '', body = '') {
     const now = new Date().toISOString();
-    const note = { id: createId(), title, folder, body, pinned: false, created_at: now, updated_at: now };
+    const note = { id: crypto.randomUUID(), title, folder, body, pinned: false, created_at: now, updated_at: now };
     this.notes.unshift(note);
     this.select(note.id);
     this.save();
@@ -214,7 +204,7 @@ export class NotesStore {
     const folders = this.folderPaths();
     if (!folders.includes(source) || inFolder(destination, source)
       || folders.some((folder) => normalize(folder) === normalize(destination) && folder !== source)) {
-      throw new Error('В этой папке уже есть папка с таким именем или выбран недопустимый путь.');
+      throw this.kit.refusal('В этой папке уже есть папка с таким именем или выбран недопустимый путь.');
     }
     const remap = (path) => inFolder(path, source) ? destination + path.slice(source.length) : path;
     const locations = new Map(this.notes.filter((note) => inFolder(note.folder, source))
@@ -250,8 +240,8 @@ export class NotesStore {
     this.save();
   }
 
-  update(values) {
-    const note = this.active;
+  update(id, values) {
+    const note = this.notes.find((item) => item.id === id);
     if (!note) return;
     Object.assign(note, values, { updated_at: new Date().toISOString() });
     this.save();
